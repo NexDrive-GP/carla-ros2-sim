@@ -42,8 +42,8 @@ class HeroVehicleManager:
         """
         blueprint = self.world.get_blueprint_library().find(blueprint_name)
 
-        blueprint.set_attribute("role_name", str('hero'))
-        blueprint.set_attribute("ros_name", str('hero'))
+        blueprint.set_attribute("role_name",'hero')
+        blueprint.set_attribute("ros_name", 'hero')
 
         
         point = transform if transform is not None else self.world.get_map().get_spawn_points()[0] 
@@ -58,7 +58,7 @@ class HeroVehicleManager:
     def spawn_hero(self, blueprint_name, transform=None):
         """Spawn the hero vehicle (inherited `spawn_vehicle`); NOT autopiloted.
         """
-        hero = self.spawn_vehicle(blueprint_name, transform, role_name="hero")
+        hero = self.spawn_vehicle(blueprint_name, transform)
         hero.set_autopilot(False)
         self.hero = hero
         return hero

@@ -58,8 +58,8 @@ def load_sensor_rig(config_path):
 # --- spawn ----------------------------------------------------------------
 
 
-def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
-          rng=random, min_radius=None, max_radius=None):
+def spawn(ctx, config_path=SETTINGS["spawn"]["config_path"], num_vehicles=SETTINGS["spawn"]["num_vehicles"], num_walkers=SETTINGS["spawn"]["num_walkers"],
+          rng=random, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"]):
     """Spawn one hero + attached sensors + NPCs; returns ctx.
 
     Shared defaults come from `SETTINGS["spawn"]`; explicit args win:
@@ -77,12 +77,6 @@ def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
       each inside min_radius < d <= max_radius around the hero.
       NPC cars are put on Traffic Manager autopilot.
     """
-    if config_path is None:
-        config_path = SETTINGS["spawn"]["config_path"]
-    if num_vehicles is None:
-        num_vehicles = SETTINGS["spawn"]["num_vehicles"]
-    if num_walkers is None:
-        num_walkers = SETTINGS["spawn"]["num_walkers"]
 
     world = ctx.world
 
@@ -98,12 +92,7 @@ def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
     # sensors attached to hero (not range-checked; not read)
     ctx.sensors = hero_vehicles.spawn_sensors(cfg.get("sensors", []), hero=hero)
 
-    # NPCs inside the annulus around the hero
-    if min_radius is not None:
-        ctx.min_radius = min_radius
-    if max_radius is not None:
-        ctx.max_radius = max_radius
     ctx.npc_vehicles = ctx.actors.spawn_npcs(hero, ctx.vehicle_names, num_vehicles, ctx.min_radius, ctx.max_radius, rng, autopilot=True)
-    ctx.npc_walkers = ctx.actors.spawn_walkers(hero, num_walkers, ctx.min_radius, ctx.max_radius, rng)
+    ctx.npc_walkers = ctx.actors.spawn_walkers(hero, num_walkers, min_radius, max_radius, rng)
 
     return ctx
