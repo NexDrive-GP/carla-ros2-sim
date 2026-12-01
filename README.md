@@ -4,6 +4,24 @@ CARLA 0.9.16 simulation for a ROS 2 autonomous stack: one hero vehicle with
 a full sensor rig (8 cameras + 1 LiDAR), NPC traffic on autopilot, synchronous
 world ticking, and CARLA's native ROS 2 bridge (`--ros2`) publishing sensors.
 
+## What it does
+
+- **`connect(host, port, timeout)`** — connect to CARLA, return `Context`
+  (`client`, `world`, `traffic_manager`).
+- **`spawn(ctx, ...)`** — spawn one hero (blueprint from the sensor YAML),
+  attach all sensors, set sync mode + `fixed_delta_seconds`, and spawn
+  `num_vehicles`/`num_walkers` NPCs in the annulus (`min_radius < d <= max_radius`).
+  NPC cars are autopiloted; the hero is not.
+- **`tick(ctx)` / `advance(ctx)`** — one synchronous `world.tick()`; then range
+  maintenance: NPCs outside the outer radius are destroyed and respawned in range.
+- **`run(ctx, **opts)`** — `spawn` then `while True: tick(ctx)`.
+- **`main()`** — `connect_from_settings()` → `run()`.
+- **`settings.py`** — constants `CARLA`, `SPAWN`, `BLUEPRINTS` (no TOML file).
+- **`tools/save_image.py`** — save one `sensor_msgs/Image` frame to PNG.
+
+Layers: `server.py` (entry) → `sim/application.py` (use cases) →
+`sim/infrastructure.py` (CARLA) → `mangers/` (context + actor/vehicle managers).
+
 ## Quick start
 
 ```bash
