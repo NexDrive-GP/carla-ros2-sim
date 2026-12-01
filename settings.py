@@ -13,6 +13,7 @@ SETTINGS = {
         "config_path": "carla_sensors_veh-35.yaml",
         "min_radius": 40.0,
         "max_radius": 100.0,
+        "walker_speed": 1.4,
     },
     "blueprints": {
         "vehicle": "vehicle.*",

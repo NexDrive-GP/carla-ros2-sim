@@ -4,27 +4,6 @@ import carla
 
 from settings import SETTINGS
 
-# --- spawn geometry -------------------------------------------------------
-
-# Shared values live in settings.py ([spawn] / [blueprints]); nothing
-# duplicated as a module-level literal. Read via `settings`.
-
-
-def blueprint_names(world, pattern):
-    """Blueprint ids matching a CARLA filter pattern."""
-    return [bp.id for bp in world.get_blueprint_library().filter(pattern)]
-
-
-def car_blueprint_names(world):
-    """`vehicle.*` restricted to real 4-wheeled cars (no bikes/trucks)."""
-    lib = world.get_blueprint_library()
-    cars = [
-        bp.id
-        for bp in lib.filter(SETTINGS["blueprints"]["vehicle"])
-        if bp.has_attribute("number_of_wheels") and bp.get_attribute("number_of_wheels").as_int() == 4
-    ]
-    return cars or [bp.id for bp in lib.filter(SETTINGS["blueprints"]["vehicle"])]
-
 
 def distance_2d(a, b):
     """Ground-plane distance between two locations, ignoring z."""
@@ -36,44 +15,17 @@ def in_annulus(origin, point, min_radius=SETTINGS["spawn"]["min_radius"], max_ra
     return min_radius < distance_2d(origin, point) <= max_radius
 
 
-def out_of_range(origin, point, max_radius=SETTINGS["spawn"]["max_radius"]):
-    """distance > max_radius around origin (2D)."""
-    return distance_2d(origin, point) > max_radius
+class PointGenerator:
+    """Random spawn and walk points around the hero car."""
 
-
-class ActorManager:
-    """Spawn and range-maintenance for NPC actors around the hero car.
-
-    * annulus: min_radius < distance <= max_radius (2D); see `mangers`.
-    * any spawned NPC outside the outer circle can be destroyed and replaced
-      inside the annulus (`maintain_range`); only what we spawned is tracked;
-      hero + attached sensors are exempt.
-    * NPC cars are autopiloted via the CARLA Traffic Manager; hero is not.
-    """
-
-    def __init__(self, world, traffic_manager=None):
+    def __init__(self, world):
         self.world = world
-        self.traffic_manager = traffic_manager
-
-    @staticmethod
-    def distance_2d(a, b):
-        """Ground-plane distance, ignoring z."""
-        return math.hypot(a.x - b.x, a.y - b.y)
-
-    @classmethod
-    def in_range(cls, car, location, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"]):
-        """min_radius < distance <= max_radius around the car (2D)."""
-        return in_annulus(car.get_location(), location, min_radius, max_radius)
-
-    @classmethod
-    def out_of_range(cls, car, location, max_radius=SETTINGS["spawn"]["max_radius"]):
-        """distance > max_radius around the car (2D)."""
-        return out_of_range(car.get_location(), location, max_radius)
 
     def spawn_points_around(self, car, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"]):
         """CARLA map spawn points inside the annulus around the car."""
         origin = car.get_location()
-        return [p for p in self.world.get_map().get_spawn_points() if in_annulus(origin, p.location, min_radius, max_radius)]
+        return [p for p in self.world.get_map().get_spawn_points()
+                if in_annulus(origin, p.location, min_radius, max_radius)]
 
     def drivable_point_around(self, car, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
         """A random point inside the annulus snapped to a Driving lane."""
@@ -89,90 +41,179 @@ class ActorManager:
                 return wp.transform
         return None
 
-    def spawn_actor(self, car, blueprint_name, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
-        """Spawn one actor at a random spawn point inside the annulus.
+    def walker_point_around(self, car, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random, attempts=300):
+        """A free pedestrian nav-mesh location inside the annulus around `car`."""
+        origin = car.get_location()
+        taken = [w.get_location() for w in self.world.get_actors().filter("walker.pedestrian.*")]
+        for _ in range(attempts):
+            loc = self.world.get_random_location_from_navigation()
+            if loc is None:
+                return None
+            if not in_annulus(origin, loc, min_radius, max_radius):
+                continue
+            if any(distance_2d(loc, other) < 1.5 for other in taken):
+                continue
+            return carla.Transform(carla.Location(loc.x, loc.y, loc.z + 0.1))
+        return None
 
+
+class WalkerMotion:
+    """Moves existing pedestrians toward random targets around the hero car."""
+
+    def __init__(self, points):
+        self.points = points
+
+    def walker_target(self, car, walker, targets, max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
+        """Walking target for `walker`; re-picked when reached or out of range."""
+        target = targets.get(walker.id)
+        if target is not None:
+            reached = distance_2d(walker.get_location(), target) <= 2.0
+            in_bounds = in_annulus(car.get_location(), target, 0.0, max_radius)
+            if not reached and in_bounds:
+                return target
+        transform = self.points.walker_point_around(car, 0.0, max_radius, rng)
+        if transform is None:
+            return None
+        target = transform.location
+        targets[walker.id] = target
+        return target
+
+    def drive_walkers(self, car, walkers, targets, speed=SETTINGS["spawn"].get("walker_speed", 1.4),
+                      max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
+        """Walk every pedestrian toward its target with `WalkerControl`.
+
+        CARLA's `controller.ai.walker` is not used: its nav agent rejects these
+        walkers (`NAV: failed to set max speed`), so they never move.
+        """
+        for walker in walkers:
+            if not walker.is_alive:
+                continue
+            target = self.walker_target(car, walker, targets, max_radius, rng)
+            if target is None:
+                continue
+            location = walker.get_location()
+            dx, dy = target.x - location.x, target.y - location.y
+            distance = math.hypot(dx, dy)
+            if distance < 0.5:
+                continue
+            walker.apply_control(carla.WalkerControl(carla.Vector3D(dx / distance, dy / distance, 0.0), speed))
+
+
+class ActorManager:
+    """Spawn and range-maintenance for NPC actors around the hero car.
+
+    * annulus: min_radius < distance <= max_radius (2D, measured from the hero).
+    * any spawned NPC outside the outer circle can be destroyed and replaced
+      inside the annulus (`maintain_range`); only what we spawned is tracked;
+      hero + attached sensors are exempt.
+    * NPC cars are autopiloted via the CARLA Traffic Manager; hero is not.
+    """
+
+    def __init__(self, world, traffic_manager=None):
+        self.world = world
+        self.traffic_manager = traffic_manager
+        self.points = PointGenerator(world)
+        self.walker_motion = WalkerMotion(self.points)
+
+    @staticmethod
+    def blueprint_names(world, pattern, wheels=None):
+        """Blueprint ids matching `pattern`, optionally only those with `wheels` wheels.
+
+        With `wheels`, matches without `number_of_wheels` are skipped; if none
+        pass the filter, all pattern matches are returned as a fallback.
+        """
+        blueprints = list(world.get_blueprint_library().filter(pattern))
+        if wheels is not None:
+            filtered = [
+                bp.id
+                for bp in blueprints
+                if bp.has_attribute("number_of_wheels") and bp.get_attribute("number_of_wheels").as_int() == wheels
+            ]
+            if filtered:
+                return filtered
+        return [bp.id for bp in blueprints]
+
+    @staticmethod
+    def destroy(actor):
+        """Destroy an actor if it is still alive."""
+        if actor is not None and actor.is_alive:
+            actor.destroy()
+
+    def get_points(self, car, min_radius, max_radius, rng):
+        points = self.points.spawn_points_around(car, min_radius, max_radius)
+        if points:
+            rng.shuffle(points)
+            return points
+        snapped = self.points.drivable_point_around(car, min_radius, max_radius, rng)
+        return [snapped] if snapped is not None else []
+
+    def spawn_actor(self, car, blueprint_name, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
+        """
+        Spawn one actor at a random spawn point inside the annulus.
         Returns None if no free spawn point inside the annulus could take it.
         """
         blueprint = self.world.get_blueprint_library().find(blueprint_name)
-        points = self.spawn_points_around(car, min_radius, max_radius)
-        if not points:
-            snapped = self.drivable_point_around(car, min_radius, max_radius, rng)
-            points = [snapped] if snapped is not None else []
-        rng.shuffle(points)
-        for point in points:
+        for point in self.get_points(car, min_radius, max_radius, rng):
             actor = self.world.try_spawn_actor(blueprint, point)
             if actor is not None:
                 return actor
         return None
 
-    def set_autopilot(self, actor, enabled):
-        """Enable/disable CARLA autopilot via the Traffic Manager."""
-        if self.traffic_manager is None:
-            actor.set_autopilot(enabled)
-        else:
-            actor.set_autopilot(enabled, self.traffic_manager.get_port())
+    def spawn_walker(self, car, blueprint_name, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
+        """Spawn one pedestrian on the nav mesh inside the annulus (None if no spot)."""
+        blueprint = self.world.get_blueprint_library().find(blueprint_name)
+        for _ in range(20):
+            transform = self.points.walker_point_around(car, min_radius, max_radius, rng)
+            if transform is None:
+                return None
+            actor = self.world.try_spawn_actor(blueprint, transform)
+            if actor is not None:
+                return actor
+        return None
 
-    def spawn_npcs(self, car, blueprint_names_, count, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random, autopilot=False):
-        """Spawn `count` NPCs inside the annulus; returns the spawned actors.
-
-        `autopilot=True` puts each spawned car on Traffic Manager autopilot.
-        """
+    def spawn_npcs(self, car, names, count, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random, autopilot=False):
+        """Spawn `count` NPCs inside the annulus; returns the spawned actors."""
         spawned = []
-        if not blueprint_names_:
+        if not names:
             return spawned
         for _ in range(count):
-            actor = self.spawn_actor(car, rng.choice(blueprint_names_), min_radius, max_radius, rng)
+            actor = self.spawn_actor(car, rng.choice(names), min_radius, max_radius, rng)
             if actor is not None:
                 if autopilot:
-                    self.set_autopilot(actor, True)
+                    actor.set_autopilot(True)
                 spawned.append(actor)
         return spawned
 
-    def attach_walker_ai(self, walker):
-        """Attach CARLA `controller.ai.walker`, start it, random nav target.
-
-        CARLA walkers do not move on their own. (Pedestrian AI, not hero control.)
-        """
-        controller_bp = self.world.get_blueprint_library().find("controller.ai.walker")
-        controller = self.world.spawn_actor(controller_bp, carla.Transform(), attach_to=walker)
-        controller.start()
-        target = self.world.get_random_location_from_navigation()
-        if target is not None:
-            controller.go_to_location(target)
-        return controller
-
     def spawn_walkers(self, car, count, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"], rng=random):
-        """Spawn `count` pedestrians inside the annulus and start walker AI."""
-        walkers = self.spawn_npcs(car, blueprint_names(self.world, SETTINGS["blueprints"]["walker"]), count, min_radius, max_radius, rng)
-        for walker in walkers:
-            self.attach_walker_ai(walker)
+        """Spawn `count` pedestrians on the nav mesh inside the annulus."""
+
+        names = self.blueprint_names(self.world, SETTINGS["blueprints"]["walker"])
+        walkers = []
+        if not names:
+            return walkers
+        for _ in range(count):
+            walker = self.spawn_walker(car, rng.choice(names), min_radius, max_radius, rng)
+            if walker is not None:
+                walkers.append(walker)
         return walkers
 
-    @staticmethod
-    def destroy(actor):
-        if actor is not None and actor.is_alive:
-            actor.destroy()
-
-    def maintain_range(self, car, actors, blueprint_names_, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"],
-                       rng=random, autopilot=False, walker_ai=False):
-        """In-place range maintenance.
-
-        Any actor outside the outer circle (distance > max_radius) is destroyed
-        and one replacement is spawned inside the annulus. Silent; returns actors.
-        `autopilot=True` puts each replacement on Traffic Manager autopilot;
-        `walker_ai=True` attaches a `controller.ai.walker` to replacements.
+    def maintain_range(self, car, actors, names, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"],
+                       rng=random, autopilot=False):
         """
-        for actor in list(actors):  # copy: we mutate `actors` while iterating
-            if out_of_range(car.get_location(), actor.get_location(), max_radius):
+        Destroy actors outside the outer circle and replace each one inside the annulus.
+        puts each replacement on Traffic Manager autopilot.
+        """
+        walkers = any(name.startswith("walker.") for name in names)
+        origin = car.get_location()
+        for actor in list(actors):
+            if not in_annulus(origin, actor.get_location(), 0.0, max_radius):
                 self.destroy(actor)
                 actors.remove(actor)
-                if blueprint_names_:
-                    replacement = self.spawn_actor(car, rng.choice(blueprint_names_), min_radius, max_radius, rng)
+                if names:
+                    spawn = self.spawn_walker if walkers else self.spawn_actor
+                    replacement = spawn(car, rng.choice(names), min_radius, max_radius, rng)
                     if replacement is not None:
                         if autopilot:
-                            self.set_autopilot(replacement, True)
-                        if walker_ai:
-                            self.attach_walker_ai(replacement)
+                            replacement.set_autopilot(True)
                         actors.append(replacement)
         return actors

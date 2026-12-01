@@ -2,28 +2,18 @@
 
 Layers (dependencies point inward; top layer depends on the ones below):
 
-* **interface**       — `server.py` (thin entry point; re-exports the API)
-* **application**     — `sim.application` (use cases: `spawn`, `tick`, `run`)
-* **infrastructure**  — `sim.infrastructure` (CARLA + filesystem adapters)
-* **mangers**         — `mangers` package (`Context`, `ActorManager`,
-                        `VehicleManager`, `HeroVehicleManager`, geometry)
+* **interface**       — `runner.py` (thin entry point; re-exports the API)
+* **application**     — `sim.application` (use cases + CARLA adapters)
+* **mangers**         — `mangers` package (`Context`, `ActorManager`, `HeroVehicleManager`)
 * **settings**        — `settings.py` (shared values;
                         nothing duplicated across files)
-
-There is no `sim.domain`; `Context` and pure geometry live in `mangers`.
 """
 
 from mangers.ContextManger import Context
-from sim.application import advance, maintain, run, spawn, tick
-from sim.infrastructure import connect, connect_from_settings
+from sim.application import connect, spawn
 
 __all__ = [
     "Context",
-    "advance",
     "connect",
-    "connect_from_settings",
-    "maintain",
-    "run",
     "spawn",
-    "tick",
 ]

@@ -25,6 +25,12 @@ dist/
 *.jpg
 *.pcd
 *.ply
+snapshots/
+
+# Documentation images (kept despite the image ignores above)
+!docs/images/
+!docs/images/*.png
+!docs/images/*.jpg
 
 # Env
 .env

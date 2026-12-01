@@ -1,37 +1,68 @@
-"""Application layer: use cases orchestrating `mangers` + infrastructure.
+"""Application layer: use cases + CARLA adapters (one file).
 
-Synchronous mode; nothing advances until `tick`, and the caller waits until
-`tick` returns (event-driven synchronization). No read-data, no hero control;
-NPC cars are autopiloted; people move via CARLA walker AI.
+Synchronous mode; nothing advances until `Context.tick()`, and the caller waits
+until it returns (event-driven synchronization). No read-data, no hero control;
+NPC cars are autopiloted; people walk via `WalkerControl` (manual drive).
 
-Hero spawning + sensor attach live in `mangers.HeroVehicleManager`.
+Hero spawning + sensor attach live in `HeroVehicleManager`.
 Shared defaults (`num_vehicles`, `num_walkers`, `config_path`, radii,
 blueprint filters) come from `settings.py`; nothing duplicated.
 """
 
 import random
 
-from mangers.ActorManger import ActorManager, blueprint_names, car_blueprint_names
+import carla
+import yaml
+
 from mangers.ContextManger import Context
 from mangers.HeroVehicleManger import HeroVehicleManager
 from settings import SETTINGS
-from sim.infrastructure import apply_simulation_settings
-import yaml
 
-# --- spawn ----------------------------------------------------------------
 
-# Shared defaults live in settings.py [spawn]; no module-level duplicates.
+# --- connection -----------------------------------------------------------
+
+
+def connect(host=SETTINGS["carla"]["host"], port=SETTINGS["carla"]["port"], timeout=SETTINGS["carla"].get("timeout", 10.0)):
+    """Connect to a running CARLA server; returns a `Context`.
+
+    `client.get_world()`, not `client.world`. Defaults from `carla` in `settings.py`.
+    """
+    client = carla.Client(host, port)
+    client.set_timeout(timeout)
+    return Context(client=client, world=client.get_world(), traffic_manager=client.get_trafficmanager())
+
+
+# --- world settings -------------------------------------------------------
+
+
+def apply_simulation_settings(world, traffic_manager, sim):
+    """Synchronous mode + `fixed_delta_seconds`; Traffic Manager matches the world. `sim` is a dict."""
+    world_settings = world.get_settings()
+    world_settings.synchronous_mode = sim.get("synchronous_mode", True)
+    world_settings.fixed_delta_seconds = sim.get("fixed_delta_seconds", 0.05)
+    world.apply_settings(world_settings)
+
+    if traffic_manager is not None:
+        traffic_manager.set_synchronous_mode(world_settings.synchronous_mode)
+
+
+# --- sensor rig -----------------------------------------------------------
+
 
 def load_sensor_rig(config_path):
     """Parse the sensor-rig YAML; returns the plain dict (`vehicle`, `simulation`, `sensors`)."""
     with open(config_path, "r") as f:
         return yaml.safe_load(f)
 
+
+# --- spawn ----------------------------------------------------------------
+
+
 def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
           rng=random, min_radius=None, max_radius=None):
     """Spawn one hero + attached sensors + NPCs; returns ctx.
 
-    Shared defaults read from `settings.py` `[spawn]`; explicit args win:
+    Shared defaults come from `SETTINGS["spawn"]`; explicit args win:
     `config_path` (sensor-rig YAML), `num_vehicles`, `num_walkers`,
     `min_radius`, `max_radius`. `rng` injectable.
 
@@ -59,7 +90,6 @@ def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
     apply_simulation_settings(world, ctx.traffic_manager, cfg.get("simulation", {}))
 
     hero_vehicles = HeroVehicleManager(world, ctx.traffic_manager)
-    actors = ActorManager(world, ctx.traffic_manager)
 
     # hero (spawn_vehicle tries every CARLA map spawn point); not autopiloted
     hero = hero_vehicles.spawn_hero(cfg["vehicle"]["blueprint"])
@@ -73,50 +103,7 @@ def spawn(ctx, config_path=None, num_vehicles=None, num_walkers=None,
         ctx.min_radius = min_radius
     if max_radius is not None:
         ctx.max_radius = max_radius
-    ctx.npc_vehicles = actors.spawn_npcs(hero, car_blueprint_names(world), num_vehicles, ctx.min_radius, ctx.max_radius, rng, autopilot=True)
-    ctx.npc_walkers = actors.spawn_walkers(hero, num_walkers, ctx.min_radius, ctx.max_radius, rng)
+    ctx.npc_vehicles = ctx.actors.spawn_npcs(hero, ctx.vehicle_names, num_vehicles, ctx.min_radius, ctx.max_radius, rng, autopilot=True)
+    ctx.npc_walkers = ctx.actors.spawn_walkers(hero, num_walkers, ctx.min_radius, ctx.max_radius, rng)
 
     return ctx
-
-
-# --- simulation -----------------------------------------------------------
-
-
-def advance(ctx):
-    """Advance one synchronous step; returns the CARLA frame number.
-
-    `world.tick()` is called only here. Blocks until CARLA applies
-    physics + autopilot + hero control for the step.
-    """
-    return ctx.world.tick()
-
-
-def maintain(ctx):
-    """Range maintenance on actors we spawned (called after `advance`)."""
-    world = ctx.world
-    hero = ctx.hero
-    actors = ActorManager(world, ctx.traffic_manager)
-    actors.maintain_range(hero, ctx.npc_vehicles, car_blueprint_names(world), ctx.min_radius, ctx.max_radius, autopilot=True)
-    actors.maintain_range(hero, ctx.npc_walkers, blueprint_names(world, SETTINGS["blueprints"]["walker"]), ctx.min_radius, ctx.max_radius, walker_ai=True)
-
-
-def tick(ctx):
-    """One synchronization step; returns the CARLA frame number.
-
-    `advance`: `world.tick()`, block until the step is done.
-    `maintain`: range-keep actors we spawned (nothing else reads/controls).
-    """
-    frame = advance(ctx)  # `world.tick()` is called only inside `advance`
-    maintain(ctx)
-    return frame
-
-
-def run(ctx, **spawn_options):
-    """Spawn hero + sensors + NPCs, then `while True: tick(ctx)`.
-
-    `**spawn_options` are passed straight to `spawn`, e.g.
-    `config_path=...`, `num_vehicles=...`, `num_walkers=...`, `rng=...`.
-    """
-    spawn(ctx, **spawn_options)
-    while True:
-        tick(ctx)

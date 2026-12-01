@@ -9,7 +9,9 @@ simulation:
   fixed_delta_seconds: 0.05
   note: LiDAR rotation_frequency == 1/fixed_delta_seconds; cameras use sensor_tick
 vehicle:
-  blueprint: vehicle.chrysler.pacifica
+  # torso height 1.41 m; lowest sensor (CAM_L1, z=1.733) clears the roof by 0.32 m.
+  # Cybertruck (1.79 m) was rejected: CAM_L1/R1 (z=1.733/1.739) fall below its roof line.
+  blueprint: vehicle.mercedes.coupe_2020
 sensors:
 - id: CAM_F0
   type: sensor.camera.rgb
@@ -101,8 +103,10 @@ notes:
   CAM_F0 (+0,+20) px, CAM_L0 (+0,+20) px, CAM_L1 (+0,+20) px, CAM_L2 (+0,+20) px, CAM_R0 (+0,+20) px, CAM_R1 (+0,+20) px, CAM_R2 (+0,+20) px,
   CAM_B0 (+0,+20) px'
 - z raised by 0.325 m (lidar fit ground_z_m = -0.32500000000001306) so heights are above the road.
-- 'x/y/z shift in the CARLA frame: [-1.461, 0.0, 0.325] (rear axle -> CARLA vehicle origin, plus road level). The CARLA Pacifica body differs
-  slightly from the real car: check that the sensors sit on the body.'
+- 'x/y/z shift in the CARLA frame: [-1.461, 0.0, 0.325] (rear axle -> CARLA vehicle origin, plus road level). The rig is generic; it is mounted
+  on the CARLA Mercedes Coupe 2020 (roof 1.41 m), so the lowest sensor (CAM_L1, z = 1.733) clears the body by 0.32 m and the LiDAR by 0.57 m.
+  A Chrysler Pacifica body (the real reference car, 1.75 m) was NOT usable: it does not exist in CARLA 0.9.16. A Tesla Cybertruck (1.79 m) was
+  rejected too, because CAM_L1/CAM_R1 at z = 1.733/1.739 would sit below its roofline.'
 - 'Lens distortion: the OpenCV k1,k2,p1,p2,k3 model is not exported. CARLA''s RGB camera has lens_k / lens_kcube / lens_x_size / lens_y_size /
   lens_circle_* (a different model, no verified mapping), settable via --lens-k / --lens-kcube. The nominal k1 = -0.356 is strong barrel distortion:
   either undistort the dataset images before comparing, or accept a pinhole mismatch towards the image borders.'
