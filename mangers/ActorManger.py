@@ -196,7 +196,10 @@ class ActorManager:
             if walker is not None:
                 walkers.append(walker)
         return walkers
-
+    
+    def drive_walkers(self, *args, **kwargs):
+        return self.walker_motion.drive_walkers(*args, **kwargs)
+    
     def maintain_range(self, car, actors, names, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"],
                        rng=random, autopilot=False):
         """

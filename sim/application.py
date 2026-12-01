@@ -27,7 +27,7 @@ def connect(host=SETTINGS["carla"]["host"], port=SETTINGS["carla"]["port"], time
     """
     client = carla.Client(host, port)
     client.set_timeout(timeout)
-    return Context(client=client, world=client.get_world(), traffic_manager=client.get_trafficmanager())
+    return Context(client=client, world=client.get_world(), traffic_manager=client.get_trafficmanager(), min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"])
 
 
 # --- world settings -------------------------------------------------------
@@ -61,7 +61,7 @@ def load_sensor_rig(config_path):
 
 
 def spawn(ctx, config_path=SETTINGS["spawn"]["config_path"], num_vehicles=SETTINGS["spawn"]["num_vehicles"], num_walkers=SETTINGS["spawn"]["num_walkers"],
-          rng=random, min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"]):
+          rng=random, min_radius=None, max_radius=None):
     """
     Spawn one hero + attached sensors + NPCs; returns ctx.
     Sensors are spawned attached to the hero from a CARLA sensor-rig YAML (carla_sensors_veh-35.yaml).
@@ -80,7 +80,7 @@ def spawn(ctx, config_path=SETTINGS["spawn"]["config_path"], num_vehicles=SETTIN
     # sensors attached to hero
     ctx.sensors = hero_vehicles.spawn_sensors(cfg.get("sensors", []), hero=hero)
 
-    ctx.npc_vehicles = ctx.actors.spawn_npcs(hero, ctx.vehicle_names, num_vehicles, ctx.min_radius, ctx.max_radius, rng, autopilot=True)
-    ctx.npc_walkers = ctx.actors.spawn_walkers(hero, num_walkers, min_radius, max_radius, rng)
+    ctx.npc_vehicles = ctx.actors.spawn_npcs(hero, ctx.vehicle_names, num_vehicles, min_radius or ctx.min_radius, max_radius or ctx.max_radius, rng, autopilot=True)
+    ctx.npc_walkers = ctx.actors.spawn_walkers(hero, num_walkers, min_radius or ctx.min_radius, max_radius or ctx.max_radius, rng)
 
     return ctx

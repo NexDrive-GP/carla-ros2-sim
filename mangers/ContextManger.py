@@ -10,7 +10,7 @@ class Context:
     resolved once here instead of on every tick.
     """
 
-    def __init__(self, client, world, traffic_manager, hero=None, sensors=None, npc_vehicles=None, npc_walkers=None):
+    def __init__(self, client, world, traffic_manager, min_radius, max_radius, hero=None, sensors=None, npc_vehicles=None, npc_walkers=None):
         self.client = client
         self.world = world
         self.traffic_manager = traffic_manager
@@ -23,6 +23,9 @@ class Context:
         self.actors = ActorManager(world, traffic_manager)
         self.vehicle_names = ActorManager.blueprint_names(world, SETTINGS["blueprints"]["vehicle"], wheels=4)
         self.walker_names = ActorManager.blueprint_names(world, SETTINGS["blueprints"]["walker"])
+
+        self.min_radius = min_radius
+        self.max_radius = max_radius
 
     def advance(self):
         """Advance one synchronous step; returns the CARLA frame number.

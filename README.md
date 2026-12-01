@@ -63,9 +63,6 @@ carla-ros2-sim/
   - runtime: `carla`, `PyYAML`
   - `tools/save_image.py` / `tools/save_snapshots.py`: `rclpy`, `numpy`, `Pillow`
 
-> The 8 × 1080p cameras are heavy. On a 4 GB GPU expect a low tick rate unless
-> you lower the camera resolution or raise `sensor_tick` in the rig YAML.
-
 ---
 
 ## Quick start
