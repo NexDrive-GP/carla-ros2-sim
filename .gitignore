@@ -25,12 +25,10 @@ dist/
 *.jpg
 *.pcd
 *.ply
-snapshots/
 
-# Documentation images (kept despite the image ignores above)
-!docs/images/
-!docs/images/*.png
-!docs/images/*.jpg
+# README images (kept despite the * image ignores above)
+!snapshots/**/*.png
+!Screenshot from 2026-12-01 *.png
 
 # Env
 .env

@@ -5,6 +5,11 @@ hero vehicle with a full sensor rig (8 cameras + 1 LiDAR), populates the map wit
 NPC traffic, runs the world in synchronous mode, and publishes every sensor
 through CARLA's native ROS 2 bridge (`--ros2`).
 
+<p align="center">
+  <img src="Screenshot%20from%202026-12-01%2011-50-04.png" alt="CARLA running the simulation with the hero vehicle, NPC traffic and pedestrians" width="880">
+</p>
+<p align="center"><em>The running simulation: hero vehicle (foreground), Traffic Manager NPCs and nav-mesh pedestrians.</em></p>
+
 ```
 connect() ──► Context ──► spawn(ctx) ──► while True: ctx.tick()
                 │                             │
@@ -23,18 +28,17 @@ carla-ros2-sim/
 ├── runner.py                  # entry point
 ├── settings.py                # SETTINGS dict
 ├── carla_sensors_veh-35.yaml  # vehicle + sensor rig
-├── docs/images/               # README screenshots + camera grid
 ├── mangers/
-│   ├── ContextManger.py       # Context + tick loop
-│   ├── ActorManger.py         # NPC spawn / range / pedestrians
-│   ├── VehicleManger.py       # blueprint resolution + spawn
-│   └── HeroVehicleManger.py   # hero + sensors
+│   ├── ContextManger.py       # Context: state + tick (advance + maintain)
+│   ├── ActorManger.py         # PointGenerator, WalkerMotion, ActorManager
+│   └── HeroVehicleManger.py   # hero spawn + sensor attach
 ├── sim/
 │   ├── __init__.py            # re-exports Context, connect, spawn
-│   └── application.py         # use cases + CARLA adapters
-└── tools/
-    ├── save_image.py          # Image topic -> PNG
-    └── save_snapshots.py      # all 8 cameras -> PNG + camera_info
+│   └── application.py         # connect, world settings, rig, spawn
+├── tools/
+│   ├── save_image.py          # Image topic -> PNG
+│   └── save_snapshots.py      # all 8 cameras -> PNG + camera_info
+└── snapshots/                 # camera captures written by save_snapshots.py
 ```
 
 ---
@@ -43,30 +47,11 @@ carla-ros2-sim/
 
 | Component | Details |
 |---|---|
-| **Hero vehicle** | Spawned at a CARLA map spawn point, **not** autopiloted. `role_name` / `ros_name` = `hero`, so every topic is `/carla/hero/...`. |
-| **Sensors** | 8 × RGB camera (1920×1080, 63.71° FOV, ~10 Hz) + 1 × LiDAR (40 ch, 360°, 100 m, 20 Hz, −25°…+15°). Attached from `carla_sensors_veh-35.yaml`. |
+| **Hero vehicle** | `vehicle.mercedes.coupe_2020`, spawned at a CARLA map spawn point with `role_name` / `ros_name` = `hero` (so every topic is `/carla/hero/...`), **not** autopiloted. |
+| **Sensors** | 8 × RGB camera (1920×1080, 63.71° FOV, 10 Hz) + 1 × LiDAR (40 ch, 360°, 100 m, 20 Hz, −25°…+15°), attached to the hero from `carla_sensors_veh-35.yaml` and published with `enable_for_ros()`. |
 | **NPC cars** | 20 by default, autopiloted through the CARLA Traffic Manager, spawned in a ring 40–100 m around the hero and recycled when they leave it. |
 | **Pedestrians** | 20 by default, spawned on the navigation mesh (sidewalks, never stacked) and driven with `WalkerControl`. |
 | **Simulation mode** | Synchronous, `fixed_delta_seconds = 0.05`; nothing advances until `ctx.tick()`. |
-
----
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/images/simulator.png" alt="CARLA running with the hero vehicle, NPC traffic and pedestrians" width="880">
-</p>
-<p align="center"><em>The running simulation: hero vehicle (foreground), Traffic Manager NPCs and nav-mesh pedestrians.</em></p>
-
-<p align="center">
-  <img src="docs/images/camera-snapshots.jpg" alt="One snapshot from each of the 8 hero cameras" width="880">
-</p>
-<p align="center"><em>One frame from every hero camera, captured in a single run of <code>tools/save_snapshots.py</code> (downscaled here; each run writes full-resolution PNGs and <code>camera_info</code> JSON).</em></p>
-
-<p align="center">
-  <img src="docs/images/ros2-topic-list.png" alt="ros2 topic list output while the simulation is running" width="880">
-</p>
-<p align="center"><em><code>ros2 topic list</code> while the sim runs — 8 × <code>image</code>/<code>camera_info</code> pairs plus LiDAR, control, clock and tf topics.</em></p>
 
 ---
 
@@ -76,7 +61,7 @@ carla-ros2-sim/
 - **ROS 2 Humble** — only needed on the machine that *views* the topics; the bridge itself runs inside CARLA
 - Python packages:
   - runtime: `carla`, `PyYAML`
-  - `tools/save_image.py`: `rclpy`, `numpy`, `Pillow`
+  - `tools/save_image.py` / `tools/save_snapshots.py`: `rclpy`, `numpy`, `Pillow`
 
 > The 8 × 1080p cameras are heavy. On a 4 GB GPU expect a low tick rate unless
 > you lower the camera resolution or raise `sensor_tick` in the rig YAML.
@@ -111,9 +96,8 @@ python3 runner.py
 | `runner.py` | Entry point. `main()` → `connect()` → `run()` → `spawn()` → `while True: ctx.tick()`. |
 | `sim/application.py` | Use cases + CARLA adapters: `connect`, `apply_simulation_settings`, `load_sensor_rig`, `spawn`. |
 | `mangers/ContextManger.py` | `Context`: holds client/world/actors and owns the step — `advance()`, `maintain()`, `tick()`. Caches blueprint name lists once. |
-| `mangers/ActorManger.py` | NPC spawning (cars + pedestrians), range maintenance, pedestrian driving. All helpers are static methods on the class. |
-| `mangers/VehicleManger.py` | Blueprint resolution (exact → substring → first vehicle) and `spawn_vehicle`. |
-| `mangers/HeroVehicleManger.py` | Hero spawn (autopilot off) + sensor attach + `enable_for_ros()`. |
+| `mangers/ActorManger.py` | `PointGenerator` (spawn/walk points), `WalkerMotion` (pedestrian targets + `WalkerControl`), `ActorManager` (blueprints, spawn, range maintenance). `distance_2d` / `in_annulus` are module-level helpers. |
+| `mangers/HeroVehicleManger.py` | Hero blueprint (`role_name` / `ros_name` = `hero`), `spawn_hero` (not autopiloted), `spawn_sensors` (attach + `enable_for_ros`). |
 | `settings.py` | One `SETTINGS` dict: `carla`, `spawn`, `blueprints`. |
 | `tools/save_image.py` | Save one `sensor_msgs/Image` frame to PNG/JPEG. |
 | `tools/save_snapshots.py` | Save one frame from every hero camera (images + `camera_info`) in a single run. |
@@ -149,39 +133,64 @@ SETTINGS = {
 | `spawn.walker_speed` | Pedestrian walking speed, m/s. |
 | `blueprints.*` | CARLA blueprint filters used for cars and pedestrians. |
 
-`spawn(ctx, ...)` accepts `num_vehicles=`, `num_walkers=`, `config_path=`,
+`spawn(ctx, ...)` accepts `config_path=`, `num_vehicles=`, `num_walkers=`,
 `min_radius=`, `max_radius=`, `rng=` to override the defaults for one run.
 
-**Sensor rig** (`carla_sensors_veh-35.yaml`) asks for
-`vehicle.chrysler.pacifica`. CARLA 0.9.16 does not ship it, so
-`vehicle.audi.a2`). Cameras are `1920×1080`, `fov 63.71`, `sensor_tick 0.1`;
-the single merged LiDAR is 40 channels, 360°, 100 m range, 20 Hz.
+**Sensor rig** (`carla_sensors_veh-35.yaml`) uses
+`vehicle.mercedes.coupe_2020` (the real reference car, a Chrysler Pacifica, does
+not exist in CARLA 0.9.16). Cameras are `1920×1080`, `fov 63.71`,
+`sensor_tick 0.1`; the single merged LiDAR is 40 channels, 360°, 100 m range,
+20 Hz, `rotation_frequency 20.0`. Sensors get `role_name` / `ros_name` equal to
+their rig `id` (`CAM_B0`, `CAM_F0`, …).
 
 ---
 
 ## ROS 2 topics
 
-While the sim runs, list them with types:
+While the sim runs, list them:
 
 ```bash
-ros2 topic list -t
+ros2 topic list
 ```
+
+<p align="center">
+  <img src="Screenshot%20from%202026-12-01%2011-45-00.png" alt="ros2 topic list output while the simulation is running" width="880">
+</p>
+<p align="center"><em><code>ros2 topic list</code> while the sim runs — 8 × <code>image</code>/<code>camera_info</code> pairs plus LiDAR, control, clock and tf topics.</em></p>
 
 `CAM_<ID>` below means one of `CAM_B0, CAM_F0, CAM_L0, CAM_L1, CAM_L2, CAM_R0, CAM_R1, CAM_R2`.
 
-| Topic | Message type |
-|---|---|
-| `/carla/hero/CAM_<ID>/image` | `sensor_msgs/msg/Image` |
-| `/carla/hero/CAM_<ID>/camera_info` | `sensor_msgs/msg/CameraInfo` |
-| `/carla/hero/LIDAR_MERGED/point_cloud` | `sensor_msgs/msg/PointCloud2` |
-| `/carla/hero/vehicle_control_cmd` | `carla_msgs/msg/CarlaEgoVehicleControl` |
-| `/carla/hero/ackermann_control_cmd` | `ackermann_msgs/msg/AckermannDriveStamped` |
-| `/clock` | `rosgraph_msgs/msg/Clock` |
-| `/tf` | `tf2_msgs/msg/TFMessage` |
-| `/rosout` | `rcl_interfaces/msg/Log` |
-| `/parameter_events` | `rcl_interfaces/msg/ParameterEvent` |
+| Topic | Message type | Interface fields |
+|---|---|---|
+| `/carla/hero/CAM_<ID>/image` | `sensor_msgs/msg/Image` | `header`, `height`, `width`, `encoding`, `is_bigendian`, `step`, `data` |
+| `/carla/hero/CAM_<ID>/camera_info` | `sensor_msgs/msg/CameraInfo` | `header`, `height`, `width`, `distortion_model`, `d`, `k`, `r`, `p`, `binning_x`, `binning_y`, `roi` |
+| `/carla/hero/LIDAR_MERGED/point_cloud` | `sensor_msgs/msg/PointCloud2` | `header`, `height`, `width`, `fields`, `is_bigendian`, `point_step`, `row_step`, `data`, `is_dense` |
+| `/carla/hero/vehicle_control_cmd` | `carla_msgs/msg/CarlaEgoVehicleControl` | `header`, `throttle`, `steer`, `brake`, `hand_brake`, `reverse`, `gear`, `manual_gear_shift` |
+| `/carla/hero/ackermann_control_cmd` | `ackermann_msgs/msg/AckermannDriveStamped` | `header`, `drive` (`steering_angle`, `steering_angle_velocity`, `speed`, `acceleration`, `jerk`) |
+| `/clock` | `rosgraph_msgs/msg/Clock` | `clock` |
+| `/tf` | `tf2_msgs/msg/TFMessage` | `transforms` (`header`, `child_frame_id`, `transform`) |
+| `/rosout` | `rcl_interfaces/msg/Log` | `stamp`, `level`, `name`, `msg`, `file`, `function`, `line` |
+| `/parameter_events` | `rcl_interfaces/msg/ParameterEvent` | `stamp`, `node`, `new_parameters`, `changed_parameters`, `deleted_parameters` |
 
 Images are `bgra8`; `camera_info` carries the matching intrinsics.
+
+### One snapshot per camera
+
+One run of `tools/save_snapshots.py` captures every view at once (B0 → F0 → L0 →
+L1 → L2 → R0 → R1 → R2):
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_B0.png" width="96"><br><sub>CAM_B0</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_F0.png" width="96"><br><sub>CAM_F0</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_L0.png" width="96"><br><sub>CAM_L0</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_L1.png" width="96"><br><sub>CAM_L1</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_L2.png" width="96"><br><sub>CAM_L2</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_R0.png" width="96"><br><sub>CAM_R0</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_R1.png" width="96"><br><sub>CAM_R1</sub></td>
+    <td align="center"><img src="snapshots/20261201-115943/CAM_R2.png" width="96"><br><sub>CAM_R2</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -216,4 +225,3 @@ Options: `--output-dir DIR`, `--camera {B0,F0,L0,L1,L2,R0,R1,R2}` (repeatable),
 `save_image.py [TOPIC] [OUTPUT] [--timeout SECONDS]` defaults to
 `/carla/hero/CAM_B0/image` → `cam_b0.png`, and supports
 `bgra8/rgba8/bgr8/rgb8/mono8` (no `cv_bridge` needed).
-
