@@ -10,8 +10,7 @@ class Context:
     resolved once here instead of on every tick.
     """
 
-    def __init__(self, client, world, traffic_manager, hero=None, sensors=None, npc_vehicles=None, npc_walkers=None,
-                 min_radius=SETTINGS["spawn"]["min_radius"], max_radius=SETTINGS["spawn"]["max_radius"]):
+    def __init__(self, client, world, traffic_manager, hero=None, sensors=None, npc_vehicles=None, npc_walkers=None):
         self.client = client
         self.world = world
         self.traffic_manager = traffic_manager
@@ -20,8 +19,6 @@ class Context:
         self.npc_vehicles = npc_vehicles if npc_vehicles is not None else []
         self.npc_walkers = npc_walkers if npc_walkers is not None else []
         self.walker_targets = {}
-        self.min_radius = min_radius
-        self.max_radius = max_radius
 
         self.actors = ActorManager(world, traffic_manager)
         self.vehicle_names = ActorManager.blueprint_names(world, SETTINGS["blueprints"]["vehicle"], wheels=4)
